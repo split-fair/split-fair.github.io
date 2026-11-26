@@ -9,50 +9,46 @@ Split Fair
 Fair rent for every roommate
 
 ### Category
-Primary: Finance
+Primary: Productivity
 Secondary: Utilities
+_(corrected 2026-11-26 — this file previously said Finance/Utilities; the app has actually been live under Productivity/Utilities since 1.1.10. Category changes need Nico in ASC; this just syncs the doc to reality.)_
 
 ### Price
-Free (with two $1.99 in-app purchases: PDF Export and Saved Configs)
+Free, with two one-time in-app purchases: $1.99 (PDF export + saved configs) and $2.99 (remove all ads, includes everything in the $1.99 tier)
+_(corrected 2026-11-26 — this file previously described two separate $1.99 purchases. The app actually ships two tiers, $1.99 and $2.99 — see `lib/models/iap_service.dart`. Neither tier was mentioned by name in the live App Store description before this draft; the $2.99 tier wasn't mentioned at all.)_
 
 ---
 
 ### Description (4000 chars max)
+_(base text below matches what's actually live today, pulled via the App Store lookup API 2026-11-26 — only change is the new paragraph adding the missing $2.99 tier, which the live listing never mentioned)_
 
-Stop splitting rent down the middle when rooms aren't created equal.
+Splitting rent equally? That's not fair — and you know it.
 
-Split Fair calculates each roommate's fair share of rent based on what their room actually offers — not just a flat 50/50 split that benefits whoever scored the better room.
+Split Fair calculates what each roommate should actually pay based on room size, features, and quality. The master suite with an en-suite bathroom shouldn't cost the same as the converted closet down the hall.
 
-**HOW IT WORKS**
-Enter the total monthly rent, add each room, and rate it by size and features. Split Fair's scoring system turns every room into a number, then divides rent proportionally. Bigger room with a private bathroom? You pay more. Windowless cube next to the boiler? You pay less. That's just math.
+HOW IT WORKS
+1. Enter your total monthly rent
+2. Add each room with its square footage
+3. Score room features — private bath, parking spot, balcony, natural light, and more
+4. Get an instant, balanced breakdown of what everyone owes
 
-**ROOM SCORING**
-• Square footage — the foundation of every split
-• Private bathroom +40 pts
-• Parking spot +30 pts
-• Balcony or patio +20 pts
-• Walk-in closet +15 pts
-• In-room A/C unit +10 pts
-• Floor level bonus (up to +12 pts)
-• Natural light rating (1–10)
-• Quietness rating (1–10)
-• Storage space rating (1–10)
+FEATURES
+• Smart room scoring — size, private bathroom, parking, walk-in closet, balcony, A/C, natural light
+• Visual balance scale showing how fair the split is
+• Donut chart breakdown by roommate
+• Save multiple configurations (moving? new roommate? compare scenarios)
+• Export a shareable PDF breakdown
+• Works for 2–10 rooms
+• No accounts, no sign-ups, no subscriptions
 
-**FEATURES**
-• Support for 2 to 6 roommates
-• Named rooms so everyone knows their number
-• Visual scale showing relative room value at a glance
-• Save configurations — when Tyler moves out and Priya moves in, reload and recalculate in seconds
-• Share results via text, AirDrop, or any app
-• Address field with history for quick re-entry
+PERFECT FOR
+• Roommates moving into a new place
+• Adding or replacing a roommate mid-lease
+• Settling the "why do we pay the same?" argument once and for all
 
-**PDF EXPORT ($1.99 one-time)**
-Generate a professional, printable PDF of your full rent split with all room details included. One-time purchase. No subscription. Yours forever.
+Split Fair uses a point-based scoring system that weighs room size and amenities to produce a mathematically balanced rent split. No guesswork, no awkward negotiations — just math.
 
-**SAVED CONFIGS ($1.99 one-time)**
-Save unlimited room configurations so you can reload and recalculate whenever roommates change. One-time purchase — save as many setups as you need.
-
-No accounts. No login. No data collected. Your roommates never have to know you used an app — just show up with a number and the math to back it up.
+One-time purchase of $1.99 unlocks saving configurations and PDF export — or watch a short ad to export for free, no purchase required. Want the app completely ad-free? A one-time $2.99 purchase removes every ad, banners and videos both, and includes PDF export and saved configs too. The core calculator is always free either way.
 
 Split Fair: because "let's just split it evenly" is only fair when the rooms are too.
 
@@ -60,6 +56,7 @@ Split Fair: because "let's just split it evenly" is only fair when the rooms are
 
 ### Keywords (100 chars max)
 rent,split,roommate,calculator,fair,share,apartment,housing,expense,divide,PDF,utility
+_(unchanged this run — flagged for a future pass, not re-verified against ASC live since there's no read API for this field)_
 
 ### Support URL
 https://split-fair.github.io/
