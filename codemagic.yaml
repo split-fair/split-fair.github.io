@@ -72,6 +72,92 @@ workflows:
           success: true
           failure: true
 
+  # Manual / API-triggered, TestFlight ONLY: build, upload, wait for Apple processing.
+  # Never submits for App Store review, never touches metadata, no external beta groups
+  # (those need Beta App Review). Internal testers can install once processing ends.
+  # Trigger: POST https://api.codemagic.io/builds {"appId":..., "workflowId":"ios-testflight-only", "branch":"<branch>"}
+  ios-testflight-only:
+    name: Split Fair — iOS TestFlight only (no review)
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: Codemagic
+    environment:
+      groups:
+        - ios-signing
+      vars:
+        BUNDLE_ID: "com.splitfair.rentSplit"
+        APP_STORE_APPLE_ID: "6761033612"
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Set up code signing
+        script: |
+          set -e
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID"             --type IOS_APP_STORE             --certificate-key=@env:CERTIFICATE_PRIVATE_KEY             --create
+          keychain add-certificates
+          xcode-project use-profiles
+      - name: Get Flutter packages
+        script: |
+          flutter config --no-enable-swift-package-manager
+          flutter packages pub get
+      - name: Build IPA (build number above anything ASC has seen)
+        script: |
+          set -e
+          TF=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>/dev/null | tail -n1 | tr -dc '0-9')
+          AS=$(app-store-connect get-latest-app-store-build-number "$APP_STORE_APPLE_ID" 2>/dev/null | tail -n1 | tr -dc '0-9')
+          PUB=$(grep '^version:' pubspec.yaml | cut -d'+' -f2 | tr -dc '0-9')
+          MAX=0
+          for n in "$TF" "$AS" "$PUB"; do
+            if [ -n "$n" ] && [ "$n" -gt "$MAX" ]; then MAX=$n; fi
+          done
+          BUILD_NUM=$((MAX + 1))
+          echo "Latest TestFlight=$TF AppStore=$AS pubspec=$PUB -> building $BUILD_NUM"
+          echo "BUILD_NUM=$BUILD_NUM" >> $CM_ENV
+          flutter build ipa --release             --build-number=$BUILD_NUM             --export-options-plist=/Users/builder/export_options.plist
+      - name: Upload to TestFlight (no review submission)
+        script: |
+          set -e
+          # No --app-store / --testflight flags: upload only.
+          app-store-connect publish --path "build/ios/ipa/*.ipa"
+      - name: Wait for TestFlight processing
+        script: |
+          set +e
+          for i in $(seq 1 40); do
+            STATE=$(app-store-connect apps builds "$APP_STORE_APPLE_ID" --json 2>/dev/null | python3 -c "
+          import json, os, sys
+          want = os.environ['BUILD_NUM']
+          try:
+              builds = json.load(sys.stdin)
+          except Exception:
+              print('UNKNOWN'); sys.exit()
+          for b in builds:
+              a = b.get('attributes', {})
+              if str(a.get('version')) == want:
+                  print(a.get('processingState', 'UNKNOWN')); break
+          else:
+              print('NOT_FOUND')")
+            echo "[$i] build $BUILD_NUM processingState=$STATE"
+            case "$STATE" in
+              VALID) echo "Build $BUILD_NUM processed and available in TestFlight."; exit 0 ;;
+              INVALID|FAILED) echo "Apple rejected build $BUILD_NUM during processing."; exit 1 ;;
+            esac
+            sleep 45
+          done
+          echo "Still processing after ~30 min; it will finish on Apple's side."
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      email:
+        recipients:
+          - clairmont425@gmail.com
+        notify:
+          success: true
+          failure: true
+
   ios-testflight:
     name: Split Fair — iOS TestFlight
     max_build_duration: 60

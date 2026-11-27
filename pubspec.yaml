@@ -1,6 +1,6 @@
 name: rent_split
 description: Fair rent splitting calculator for roommates.
-version: 1.1.10+108
+version: 1.2.0+109
 publish_to: 'none'
 
 environment:
@@ -56,4 +56,4 @@ flutter:
         - asset: assets/fonts/PlusJakartaSans-Bold.ttf
           weight: 700
         - asset: assets/fonts/PlusJakartaSans-ExtraBold.ttf
-          weight: 800
+          weight: 800
