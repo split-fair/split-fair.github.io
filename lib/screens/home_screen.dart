@@ -8,6 +8,7 @@ import '../models/app_state.dart';
 import '../models/even_split.dart';
 import '../models/review_service.dart';
 import '../models/room.dart';
+import '../models/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/delta_widgets.dart';
 import 'results_screen.dart';
@@ -17,8 +18,31 @@ import 'saved_screen.dart';
 
 /// Direction C screen 1: the rent, the rooms, and each person's share stated
 /// against an even split — live, before they ever tap "See the fair split".
-class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key});
+class HomeScreen extends StatefulWidget {
+  /// Injected in tests; production uses the live iTunes lookup (iOS only).
+  final UpdateService? updateService;
+  const HomeScreen({super.key, this.updateService});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Fire-and-forget: never blocks the first frame, silent when offline.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) UpdateService.checkAndPrompt(context, service: widget.updateService);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const _HomeView();
+}
+
+class _HomeView extends StatelessWidget {
+  const _HomeView();
 
   @override
   Widget build(BuildContext context) {
