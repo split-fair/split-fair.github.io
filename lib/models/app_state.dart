@@ -160,6 +160,23 @@ class AppState extends ChangeNotifier {
         communalSqftByRoom: _rooms.map((r) => communalSqftForRoom(r)).toList(),
       );
 
+  /// What [edited] would pay if it replaced the room with the same id, with
+  /// every other input unchanged. Runs the exact same [calculateSplit] and
+  /// communal-share logic as [results]; used for live previews in the room
+  /// editor. Returns null if the room isn't in the current split.
+  double? previewAmountFor(Room edited) {
+    final idx = _rooms.indexWhere((r) => r.id == edited.id);
+    if (idx == -1) return null;
+    final saved = _rooms[idx];
+    _rooms[idx] = edited;
+    try {
+      final r = results;
+      return r.isEmpty ? null : r[idx].amount;
+    } finally {
+      _rooms[idx] = saved;
+    }
+  }
+
   AppState() { _loadFromPrefs(); }
 
   /// Call after [_loadFromPrefs] completes to connect the real IAP store.

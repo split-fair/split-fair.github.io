@@ -3,6 +3,10 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 class AdService {
   static bool _initialized = false;
+
+  /// Set to false in widget tests / goldens, where the ads platform channel
+  /// doesn't exist. Production never touches it.
+  static bool enabled = true;
   static RewardedAd? _rewardedAd;
   static bool _isLoadingRewarded = false;
 

@@ -24,6 +24,7 @@ class _AdBannerWidgetState extends State<AdBannerWidget> {
   }
 
   void _loadAd() {
+    if (!AdService.enabled) return;
     final ad = AdService.createBanner(
       onFailed: (ad, error) {
         ad.dispose();
@@ -32,7 +33,7 @@ class _AdBannerWidgetState extends State<AdBannerWidget> {
     );
     ad.load().then((_) {
       if (mounted) setState(() { _ad = ad; _loaded = true; });
-    });
+    }).catchError((_) {});
   }
 
   @override

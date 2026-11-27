@@ -1,906 +1,553 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
+
 import '../models/app_state.dart';
+import '../models/even_split.dart';
 import '../models/review_service.dart';
 import '../models/room.dart';
-import '../theme/app_images.dart';
 import '../theme/app_theme.dart';
-import '../widgets/common_widgets.dart';
-import 'room_edit_sheet.dart';
+import '../widgets/delta_widgets.dart';
 import 'results_screen.dart';
+import 'room_edit_screen.dart';
 import 'saved_configs_sheet.dart';
+import 'saved_screen.dart';
 
-// ─── Shell with bottom nav ────────────────────────────────────────────────────
-
-class HomeScreen extends StatefulWidget {
+/// Direction C screen 1: the rent, the rooms, and each person's share stated
+/// against an even split — live, before they ever tap "See the fair split".
+class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
-  @override
-  State<HomeScreen> createState() => _HomeScreenState();
-}
-
-class _HomeScreenState extends State<HomeScreen> {
-  int _selectedIndex = 0;
-
-  void _onTabTap(int index) => setState(() => _selectedIndex = index);
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<AppState>(
-      builder: (context, state, _) {
-        return Scaffold(
-          backgroundColor: AppColors.surfaceVariant,
-          body: IndexedStack(
-            index: _selectedIndex,
-            children: [
-              _SplitFairTab(state: state),
-              _SavedTab(state: state, onLoaded: () => _onTabTap(0)),
-              _SettingsTab(state: state),
+    final state = context.watch<AppState>();
+    final split = EvenSplit.from(state.results, state.totalRent);
+    final place = PlaceName.from(state.address);
+    final n = state.rooms.length;
+    final ready = n >= 2 && state.totalRent > 0;
+
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      body: SafeArea(
+        bottom: false,
+        child: Column(children: [
+          DeltaTopBar(
+            title: place.title,
+            centerTitle: false,
+            onTitleTap: () => _editAddress(context, state),
+            actions: [
+              DeltaIconButton(
+                icon: Icons.bookmark_border_rounded,
+                tooltip: 'Saved splits',
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => ChangeNotifierProvider.value(value: state, child: const SavedScreen()),
+                )),
+              ),
+              DeltaIconButton(icon: Icons.more_horiz_rounded, tooltip: 'More', onTap: () => _showMenu(context, state)),
             ],
           ),
-          bottomNavigationBar: Container(
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 8, offset: const Offset(0, -2))],
-            ),
-            child: BottomNavigationBar(
-              currentIndex: _selectedIndex,
-              onTap: _onTabTap,
-              selectedItemColor: AppColors.primary,
-              unselectedItemColor: AppColors.textTertiary,
-              backgroundColor: Colors.transparent,
-              type: BottomNavigationBarType.fixed,
-              selectedLabelStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-              unselectedLabelStyle: const TextStyle(fontSize: 11),
-              elevation: 0,
-              items: const [
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.home_rounded),
-                  label: 'Home',
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                _RentTile(state: state, place: place, onEditAddress: () => _editAddress(context, state)),
+                DeltaRowHead(
+                  label: '$n rooms',
+                  trailing: DeltaLink(label: 'How it\'s scored', onTap: () => showScoringExplainer(context)),
                 ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.bookmark_rounded),
-                  label: 'Saved',
+                ReorderableListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: EdgeInsets.zero,
+                  buildDefaultDragHandles: false,
+                  itemCount: n,
+                  onReorder: state.reorderRooms,
+                  proxyDecorator: (child, _, __) => Material(type: MaterialType.transparency, child: child),
+                  itemBuilder: (context, i) {
+                    final room = state.rooms[i];
+                    final person = i < split.people.length ? split.people[i] : null;
+                    return ReorderableDelayedDragStartListener(
+                      key: ValueKey(room.id),
+                      index: i,
+                      child: _SwipeDeleteWrapper(
+                        enabled: n > 2,
+                        onDelete: () => state.removeRoom(room.id),
+                        child: _RoomRow(
+                          room: room,
+                          index: i,
+                          person: person,
+                          onTap: () => openRoomEditor(context, room.id),
+                        ),
+                      ),
+                    );
+                  },
                 ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.settings_rounded),
-                  label: 'Settings',
-                ),
+                _AddRoomButton(onTap: () {
+                  HapticFeedback.selectionClick();
+                  state.addRoom();
+                }),
+                const SizedBox(height: 24),
               ],
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: DeltaCta(
+              label: 'See the fair split',
+              onTap: ready ? () => _openResults(context) : null,
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.only(top: 11, bottom: 26 + MediaQuery.of(context).padding.bottom * 0.35),
+            child: Text(
+              ready ? 'Compared against a straight $n-way split' : 'Add at least two rooms and the rent',
+              style: DeltaText.caption,
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  void _openResults(BuildContext context) {
+    FocusScope.of(context).unfocus();
+    HapticFeedback.lightImpact();
+    Navigator.push(
+      context,
+      PageRouteBuilder(
+        pageBuilder: (_, __, ___) => const ResultsScreen(),
+        transitionDuration: const Duration(milliseconds: 420),
+        reverseTransitionDuration: const Duration(milliseconds: 320),
+        transitionsBuilder: (_, animation, __, child) {
+          final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween(begin: const Offset(0, 0.04), end: Offset.zero).animate(curved),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  static void _editAddress(BuildContext context, AppState state) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(24, 14, 24, 24 + MediaQuery.of(ctx).viewInsets.bottom),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const _Grabber(),
+          const SizedBox(height: 18),
+          Text('Where is it?', style: DeltaText.title.copyWith(fontSize: 19)),
+          const SizedBox(height: 6),
+          const Text('Name the place, then the street — e.g. “Apartment 4B, 412 Harrow St”.', style: DeltaText.meta),
+          const SizedBox(height: 16),
+          _AddressField(initialValue: state.address, onChanged: state.setAddress, suggestions: state.recentAddresses),
+          const SizedBox(height: 16),
+          DeltaCta(label: 'Done', height: 52, onTap: () => Navigator.pop(ctx)),
+        ]),
+      ),
+    );
+  }
+
+  static void _showMenu(BuildContext context, AppState state) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) {
+        Widget item(IconData icon, String title, String sub, VoidCallback onTap, {bool destructive = false}) {
+          final c = destructive ? AppColors.error : AppColors.green;
+          return InkWell(
+            onTap: () {
+              Navigator.pop(ctx);
+              onTap();
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              child: Row(children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: destructive ? AppColors.errorLight : AppColors.greenL,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(icon, size: 19, color: c),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: DeltaText.name.copyWith(fontSize: 15, color: destructive ? AppColors.error : AppColors.ink)),
+                    const SizedBox(height: 1),
+                    Text(sub, style: DeltaText.meta),
+                  ]),
+                ),
+              ]),
+            ),
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 14, bottom: 8),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const _Grabber(),
+              const SizedBox(height: 10),
+              item(Icons.layers_outlined, 'Saved setups', 'Keep this apartment and switch back later.', () {
+                showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: Colors.transparent,
+                  builder: (_) => ChangeNotifierProvider.value(value: state, child: const SavedConfigsSheet()),
+                );
+              }),
+              item(Icons.functions_rounded, 'How it\'s scored', 'Points for size, features and feel.', () => showScoringExplainer(context)),
+              item(Icons.restore_rounded, 'Restore purchases', 'Already bought something? Restore it here.', () => _restorePurchases(context, state)),
+              item(Icons.star_border_rounded, 'Rate Split Fair', 'If it settled the rent talk, a rating helps.', ReviewService.openStoreListing),
+              item(Icons.info_outline_rounded, 'About', 'Version and credits.', () => _showAbout(context)),
+              item(Icons.refresh_rounded, 'Reset everything', 'Clear all rooms and start fresh.', () => _confirmReset(context, state),
+                  destructive: true),
+            ]),
           ),
         );
       },
     );
   }
-}
 
-// ─── Tab 0: Split Fair ────────────────────────────────────────────────────────
-
-class _SplitFairTab extends StatelessWidget {
-  final AppState state;
-  const _SplitFairTab({required this.state});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.surfaceVariant,
-      body: CustomScrollView(
-        slivers: [
-          _buildAppBar(context, state),
-          SliverPadding(
-            padding: const EdgeInsets.all(20),
-            sliver: SliverList(
-              delegate: SliverChildListDelegate([
-                _buildRentInput(context, state),
-                const SizedBox(height: 12),
-                _buildAddressInput(context, state),
-                const SizedBox(height: 24),
-                _buildRoomsList(context, state),
-                const SizedBox(height: 16),
-                _buildAddRoomButton(context, state),
-                const SizedBox(height: 24),
-                _buildCalculateButton(context, state),
-                const SizedBox(height: 40),
-              ]),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  SliverAppBar _buildAppBar(BuildContext context, AppState state) {
-    return SliverAppBar(
-      backgroundColor: AppColors.surface,
-      pinned: true,
-      expandedHeight: 180,
-      elevation: 0,
-      flexibleSpace: FlexibleSpaceBar(
-        titlePadding: const EdgeInsets.only(left: 20, bottom: 6),
-        background: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.asset(
-              AppImages.homeBg,
-              fit: BoxFit.cover,
-              alignment: Alignment.topCenter,
-              errorBuilder: (_, __, ___) => const ColoredBox(color: AppColors.surface),
-            ),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, AppColors.surface],
-                  stops: [0.35, 1.0],
-                ),
-              ),
-            ),
-          ],
-        ),
-        title: Column(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.end,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Split Fair', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 22, fontWeight: FontWeight.w700)),
-            Text('Fair rent for every room', style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 12)),
-          ],
-        ),
-      ),
-      actions: [
-        IconButton(
-          onPressed: () => showModalBottomSheet(
-            context: context, isScrollControlled: true, backgroundColor: Colors.transparent,
-            builder: (_) => ChangeNotifierProvider.value(value: state, child: const SavedConfigsSheet()),
-          ),
-          icon: Badge(
-            isLabelVisible: state.savedConfigs.isNotEmpty,
-            label: Text('${state.savedConfigs.length}'),
-            child: const Icon(Icons.bookmark_rounded, size: 22),
-          ),
-          tooltip: 'Saved configs',
-        ),
-        IconButton(onPressed: () => _showResetDialog(context, state), icon: const Icon(Icons.refresh_rounded, size: 22)),
-        const SizedBox(width: 4),
-      ],
-    );
-  }
-
-  Widget _buildRentInput(BuildContext context, AppState state) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const SectionHeader(label: 'Total monthly rent'),
-      const SizedBox(height: 8),
-      Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 12, offset: const Offset(0, 2))],
-        ),
-        child: CurrencyField(value: state.totalRent, label: 'Monthly total', onChanged: state.setTotalRent),
-      ),
-    ]).animate().fadeIn(duration: 300.ms).slideY(begin: 0.05, end: 0);
-  }
-
-  Widget _buildAddressInput(BuildContext context, AppState state) {
-    return _AddressField(
-      initialValue: state.address,
-      onChanged: state.setAddress,
-      suggestions: state.recentAddresses,
-    ).animate().fadeIn(duration: 300.ms, delay: 25.ms).slideY(begin: 0.05, end: 0);
-  }
-
-  Widget _buildRoomsList(BuildContext context, AppState state) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SectionHeader(
-        label: '${state.rooms.length} rooms',
-        trailing: IconButton(
-          onPressed: () => _showScoringExplainer(context),
-          icon: const Icon(Icons.info_outline_rounded, size: 18, color: AppColors.textTertiary),
-          tooltip: 'How scoring works',
-          visualDensity: VisualDensity.compact,
-          padding: EdgeInsets.zero,
-        ),
-      ),
-      const SizedBox(height: 8),
-      ReorderableListView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        itemCount: state.rooms.length,
-        onReorder: state.reorderRooms,
-        proxyDecorator: (child, idx, anim) => Material(elevation: 8, borderRadius: BorderRadius.circular(16), child: child),
-        itemBuilder: (context, i) {
-          final room = state.rooms[i];
-          final color = AppColors.roomColors[i % AppColors.roomColors.length];
-          final canDelete = state.rooms.length > 2;
-          return KeyedSubtree(
-            key: ValueKey(room.id),
-            child: _SwipeDeleteWrapper(
-              enabled: canDelete,
-              onDelete: () => state.removeRoom(room.id),
-              child: _RoomTile(
-                room: room, color: color, index: i,
-                onEdit: () => _openRoomEdit(context, state, room.id),
-              ),
-            ),
-          );
-        },
-      ),
-      const SizedBox(height: 6),
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        const Icon(Icons.swipe_left_rounded, size: 13, color: AppColors.textTertiary),
-        const SizedBox(width: 4),
-        Text('Swipe to remove  ·  Hold & drag to reorder',
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(fontSize: 11, color: AppColors.textTertiary)),
-      ]),
-    ]);
-  }
-
-  Widget _buildAddRoomButton(BuildContext context, AppState state) {
-    return OutlinedButton.icon(
-      onPressed: () {
-        state.addRoom();
-        HapticFeedback.lightImpact();
-      },
-      icon: const Icon(Icons.add_rounded, size: 20),
-      label: const Text('Add another room'),
-      style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-    ).animate().fadeIn(duration: 400.ms, delay: 100.ms);
-  }
-
-  Widget _buildCalculateButton(BuildContext context, AppState state) {
-    final isReady = state.rooms.length >= 2 && state.totalRent > 0;
-    final btn = ElevatedButton(
-      onPressed: isReady
-          ? () {
-              FocusScope.of(context).unfocus();
-              Navigator.push(
-                context,
-                PageRouteBuilder(
-                  pageBuilder: (_, animation, __) => const ResultsScreen(),
-                  transitionDuration: const Duration(milliseconds: 420),
-                  reverseTransitionDuration: const Duration(milliseconds: 350),
-                  transitionsBuilder: (_, animation, __, child) {
-                    final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
-                    return FadeTransition(
-                      opacity: curved,
-                      child: SlideTransition(
-                        position: Tween<Offset>(begin: const Offset(0, 0.06), end: Offset.zero)
-                            .animate(curved),
-                        child: child,
-                      ),
-                    );
-                  },
-                ),
-              );
-            }
-          : null,
-      child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Icon(Icons.calculate_rounded, size: 20),
-        SizedBox(width: 8),
-        Text('Calculate fair split'),
-      ]),
-    );
-
-    if (isReady) {
-      return btn
-          .animate(onPlay: (c) => c.repeat(reverse: true))
-          .shimmer(duration: 2200.ms, color: Colors.white.withOpacity(0.18), angle: 30)
-          .animate()
-          .fadeIn(duration: 400.ms, delay: 150.ms)
-          .slideY(begin: 0.05, end: 0);
-    }
-    return btn
-        .animate()
-        .fadeIn(duration: 400.ms, delay: 150.ms)
-        .slideY(begin: 0.05, end: 0);
-  }
-
-  void _showScoringExplainer(BuildContext context) {
-    showModalBottomSheet(
-      context: context, isScrollControlled: true, backgroundColor: Colors.transparent,
-      builder: (_) => const _ScoringExplainerSheet(),
-    );
-  }
-
-  void _openRoomEdit(BuildContext context, AppState state, String roomId) {
-    final room = state.rooms.firstWhere((r) => r.id == roomId);
-    showModalBottomSheet(
-      context: context, isScrollControlled: true, backgroundColor: Colors.transparent,
-      builder: (_) => RoomEditSheet(
-        room: room,
-        onSave: (updated) => state.updateRoom(roomId, updated),
-        onSaveAllCommunal: (shares) => state.updateAllCommunalShares(shares),
-        communalEnabled: true,
-        communalSqft: state.communalSqft,
-        allRooms: state.rooms,
-        totalAptSqft: state.totalAptSqft,
-        onSetTotalAptSqft: state.setTotalAptSqft,
-      ),
-    );
-  }
-
-  void _showResetDialog(BuildContext context, AppState state) {
-    showDialog(context: context, builder: (ctx) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: const Text('Reset everything?'),
-      content: const Text('This will clear all rooms and start fresh.'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-        ElevatedButton(
-          onPressed: () { state.reset(); Navigator.pop(ctx); },
-          style: ElevatedButton.styleFrom(backgroundColor: AppColors.error, minimumSize: const Size(80, 40)),
-          child: const Text('Reset'),
-        ),
-      ],
-    ));
-  }
-}
-
-// ─── Tab 1: Saved results ─────────────────────────────────────────────────────
-
-class _SavedTab extends StatefulWidget {
-  final AppState state;
-  final VoidCallback onLoaded;
-  const _SavedTab({required this.state, required this.onLoaded});
-  @override
-  State<_SavedTab> createState() => _SavedTabState();
-}
-
-class _SavedTabState extends State<_SavedTab> {
-  static bool _hasSeenIntro = false;
-
-  void _dismissIntro() {
-    setState(() => _hasSeenIntro = true);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!_hasSeenIntro) {
-      return _SavedIntroScreen(onDismiss: _dismissIntro);
-    }
-
-    return Scaffold(
-      backgroundColor: AppColors.surfaceVariant,
-      body: NestedScrollView(
-        headerSliverBuilder: (context, innerBoxIsScrolled) => [
-          SliverAppBar(
-            expandedHeight: 200,
-            floating: false,
-            pinned: true,
-            backgroundColor: AppColors.surface,
-            title: const Text('Saved Splits', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            actions: [
-              Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: Text('Auto-saved', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.textTertiary, fontSize: 11)),
-              ),
-            ],
-            flexibleSpace: FlexibleSpaceBar(
-              background: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image.asset(
-                    'assets/images/hero_save_configs.png',
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(color: AppColors.primaryLight),
-                  ),
-                  // Bottom fade into background
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.transparent, AppColors.surfaceVariant],
-                        stops: [0.6, 1.0],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-        body: ChangeNotifierProvider.value(
-          value: widget.state,
-          child: _SavedResultsBody(onLoaded: widget.onLoaded),
-        ),
-      ),
-    );
-  }
-}
-
-// ── Saved Tab Intro (first-tap only) ─────────────────────────────────────────
-
-class _SavedIntroScreen extends StatelessWidget {
-  final VoidCallback onDismiss;
-  const _SavedIntroScreen({required this.onDismiss});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.surfaceVariant,
-      body: Column(
-        children: [
-          // Hero image
-          ClipRRect(
-            borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
-            child: Image.asset(
-              'assets/images/hero_moving_boxes.jpg',
-              height: 260,
-              width: double.infinity,
-              fit: BoxFit.cover,
-            ),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 44, height: 44,
-                    decoration: BoxDecoration(
-                      color: AppColors.primaryLight,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.bookmark_rounded, size: 24, color: AppColors.primary),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text('Save Your Configs',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Tyler is joining in March. Priya is leaving in June. You are NOT doing this math by hand again.',
-                    style: TextStyle(fontSize: 14, color: AppColors.textSecondary, height: 1.5),
-                  ),
-                  const SizedBox(height: 24),
-                  // Mock config cards
-                  _MockConfigCard(name: 'Apt 4B', detail: '3 rooms · \$3,200/mo', status: 'ACTIVE', isActive: true),
-                  const SizedBox(height: 10),
-                  _MockConfigCard(name: 'Old Place', detail: '2 rooms · \$2,800/mo', status: 'ARCHIVED', isActive: false),
-                  const Spacer(),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 52,
-                    child: ElevatedButton(
-                      onPressed: onDismiss,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        elevation: 0,
-                      ),
-                      child: const Text('Got it', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MockConfigCard extends StatelessWidget {
-  final String name;
-  final String detail;
-  final String status;
-  final bool isActive;
-  const _MockConfigCard({required this.name, required this.detail, required this.status, required this.isActive});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 2))],
-      ),
-      child: Row(children: [
-        Container(
-          width: 4, height: 36,
-          decoration: BoxDecoration(
-            color: isActive ? AppColors.primary : AppColors.border,
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
-            Text(detail, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-          ]),
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: isActive ? AppColors.primaryLight : AppColors.surfaceVariant,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: isActive ? AppColors.primary : AppColors.border, width: 1),
-          ),
-          child: Text(status, style: TextStyle(
-            fontSize: 10, fontWeight: FontWeight.w600,
-            color: isActive ? AppColors.primary : AppColors.textTertiary,
-          )),
-        ),
-      ]),
-    );
-  }
-}
-
-class _SavedResultsBody extends StatelessWidget {
-  final VoidCallback onLoaded;
-  const _SavedResultsBody({required this.onLoaded});
-
-  void _load(BuildContext context, AppState state, String id, String address) {
-    state.loadResult(id);
-    onLoaded();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Loaded "$address"')));
-  }
-
-  void _delete(BuildContext context, AppState state, String id, String address) {
-    showDialog(context: context, builder: (ctx) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: const Text('Delete saved split?'),
-      content: Text('Remove "$address"?'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-        ElevatedButton(
-          onPressed: () { state.deleteResult(id); Navigator.pop(ctx); },
-          style: ElevatedButton.styleFrom(backgroundColor: AppColors.error, minimumSize: const Size(80, 40)),
-          child: const Text('Delete'),
-        ),
-      ],
-    ));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final results = state.savedResults;
-
-    if (results.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Image.asset(
-              'assets/images/empty_state.png',
-              width: 200,
-              height: 140,
-              fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => const Icon(Icons.calculate_outlined, size: 56, color: AppColors.border),
-            ),
-            const SizedBox(height: 20),
-            const Text('No saved splits yet', style: TextStyle(fontSize: 16, color: AppColors.textSecondary, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            const Text('Hit "Calculate fair split" on the Home tab\nto auto-save your first result.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: AppColors.textTertiary, height: 1.5)),
-          ]),
-        ),
-      );
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.all(20),
-      itemCount: results.length,
-      itemBuilder: (context, i) {
-        final r = results[i];
-        final dateStr = '${r.savedAt.month}/${r.savedAt.day}/${r.savedAt.year}';
-        return Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 12, offset: const Offset(0, 2))],
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            // Header
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
-              child: Row(children: [
-                Container(
-                  width: 38, height: 38,
-                  decoration: BoxDecoration(color: AppColors.primaryLight, borderRadius: BorderRadius.circular(10)),
-                  child: const Icon(Icons.home_rounded, size: 20, color: AppColors.primary),
-                ),
-                const SizedBox(width: 12),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(r.address, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
-                  Text('\$${r.totalRent.toStringAsFixed(0)}/mo · ${r.rooms.length} rooms · $dateStr',
-                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                ])),
-                IconButton(
-                  icon: const Icon(Icons.upload_rounded, size: 20),
-                  color: AppColors.primary,
-                  tooltip: 'Load into calculator',
-                  onPressed: () => _load(context, state, r.id, r.address),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete_rounded, size: 22),
-                  color: AppColors.error,
-                  tooltip: 'Delete',
-                  onPressed: () => _delete(context, state, r.id, r.address),
-                ),
-              ]),
-            ),
-            // Per-room amounts
-            const Divider(height: 1, indent: 16, endIndent: 16),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: List.generate(r.rooms.length, (j) {
-                  final color = AppColors.roomColors[j % AppColors.roomColors.length];
-                  final amount = j < r.amounts.length ? r.amounts[j] : 0.0;
-                  final pct = j < r.percentages.length ? r.percentages[j] : 0.0;
-                  return Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: color.withOpacity(0.10),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: color.withOpacity(0.25)),
-                    ),
-                    child: Text(
-                      '${r.rooms[j].tenant}  \$${amount.toStringAsFixed(0)}  (${(pct * 100).toStringAsFixed(0)}%)',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
-                    ),
-                  );
-                }),
-              ),
-            ),
-          ]),
-        ).animate().fadeIn(duration: 280.ms, delay: (i * 40).ms).slideY(begin: 0.04, end: 0);
-      },
-    );
-  }
-}
-
-// ─── Tab 2: Settings ──────────────────────────────────────────────────────────
-
-class _SettingsTab extends StatelessWidget {
-  final AppState state;
-  const _SettingsTab({required this.state});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.surfaceVariant,
-      appBar: AppBar(
-        backgroundColor: AppColors.surface,
-        elevation: 0,
-        title: const Text('Settings', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          // Hero image
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Image.asset(
-              'assets/images/hero_chad_split.jpg',
-              height: 180,
-              width: double.infinity,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-            ),
-          ),
-          const SizedBox(height: 20),
-          // About card
-          _SettingsSection(
-            title: 'About',
-            children: [
-              _SettingsTile(
-                icon: Icons.balance_rounded,
-                iconColor: AppColors.primary,
-                title: 'Split Fair',
-                subtitle: 'Fair rent splitting — weighted by room size, features, and quality.',
-                onTap: () => _showAbout(context),
-              ),
-              _SettingsTile(
-                icon: Icons.calculate_rounded,
-                iconColor: const Color(0xFF378ADD),
-                title: 'How scoring works',
-                subtitle: 'Points per sqft, amenities, and room quality.',
-                onTap: () => showModalBottomSheet(
-                  context: context, isScrollControlled: true, backgroundColor: Colors.transparent,
-                  builder: (_) => const _ScoringExplainerSheet(),
-                ),
-              ),
-              _SettingsTile(
-                icon: Icons.star_rounded,
-                iconColor: const Color(0xFFE8B339),
-                title: 'Rate Split Fair',
-                subtitle: 'If Split Fair settled the rent fight, leave a quick rating.',
-                onTap: () => ReviewService.openStoreListing(),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          _SettingsSection(
-            title: 'Purchases',
-            children: [
-              _SettingsTile(
-                icon: Icons.restore_rounded,
-                iconColor: AppColors.primary,
-                title: 'Restore Purchases',
-                subtitle: 'Already purchased? Restore on this device.',
-                onTap: () => _restorePurchases(context),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          _SettingsSection(
-            title: 'Data',
-            children: [
-              _SettingsTile(
-                icon: Icons.refresh_rounded,
-                iconColor: AppColors.error,
-                title: 'Reset everything',
-                subtitle: 'Clear all rooms and start fresh.',
-                onTap: () => _showResetDialog(context, state),
-                destructive: true,
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _showAbout(BuildContext context) async {
+  static Future<void> _showAbout(BuildContext context) async {
     final info = await PackageInfo.fromPlatform();
     if (!context.mounted) return;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(children: [
-          Container(
-            width: 36, height: 36,
-            decoration: BoxDecoration(color: AppColors.primaryLight, borderRadius: BorderRadius.circular(10)),
-            child: const Icon(Icons.balance_rounded, size: 18, color: AppColors.primary),
-          ),
-          const SizedBox(width: 12),
-          const Text('Split Fair'),
-        ]),
+        title: const Text('Split Fair'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Version ${info.version} (${info.buildNumber})',
-            style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+          Text('Version ${info.version} (${info.buildNumber})', style: DeltaText.meta),
           const SizedBox(height: 12),
-          const Text('Fair rent splitting — weighted by room size, features, and quality.', style: TextStyle(fontSize: 14)),
+          const Text('Fair rent, room by room — every share stated against an even split.'),
           const SizedBox(height: 12),
-          const Text('© 2025 Split Fair', style: TextStyle(fontSize: 12, color: AppColors.textTertiary)),
+          const Text('© 2025 Split Fair', style: DeltaText.caption),
         ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-        ],
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
       ),
     );
   }
 
-  Future<void> _restorePurchases(BuildContext context) async {
+  static Future<void> _restorePurchases(BuildContext context, AppState state) async {
     final iap = state.iapService;
+    final messenger = ScaffoldMessenger.of(context);
     if (!iap.storeAvailable) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Store not available. Check your connection.')),
-      );
+      messenger.showSnackBar(const SnackBar(content: Text('Store not available. Check your connection.')));
       return;
     }
     final wasPdf = iap.pdfUnlocked;
     final wasRemoveAds = iap.removeAdsUnlocked;
     final wasConfigs = iap.configsUnlocked;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Restoring purchases...')),
-    );
+    messenger.showSnackBar(const SnackBar(content: Text('Restoring purchases...')));
     await iap.restorePurchases();
-    if (!context.mounted) return;
-
-    final restored = (iap.pdfUnlocked && !wasPdf) ||
-        (iap.removeAdsUnlocked && !wasRemoveAds) ||
-        (iap.configsUnlocked && !wasConfigs);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(restored
-          ? 'Purchases restored successfully.'
-          : 'No previous purchases found for this account.')),
-    );
+    final restored = (iap.pdfUnlocked && !wasPdf) || (iap.removeAdsUnlocked && !wasRemoveAds) || (iap.configsUnlocked && !wasConfigs);
+    messenger.showSnackBar(SnackBar(
+        content: Text(restored ? 'Purchases restored successfully.' : 'No previous purchases found for this account.')));
   }
 
-  void _showResetDialog(BuildContext context, AppState state) {
-    showDialog(context: context, builder: (ctx) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: const Text('Reset everything?'),
-      content: const Text('This will clear all rooms and start fresh.'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-        ElevatedButton(
-          onPressed: () { state.reset(); Navigator.pop(ctx); },
-          style: ElevatedButton.styleFrom(backgroundColor: AppColors.error, minimumSize: const Size(80, 40)),
-          child: const Text('Reset'),
-        ),
-      ],
-    ));
+  static void _confirmReset(BuildContext context, AppState state) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset everything?'),
+        content: const Text('This will clear all rooms and start fresh.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () {
+              state.reset();
+              Navigator.pop(ctx);
+            },
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
   }
 }
 
-class _SettingsSection extends StatelessWidget {
+/// Splits the single saved address into the mock's place title and street
+/// line: "Apartment 4B, 412 Harrow St" → title "Apartment 4B", line "412
+/// Harrow St". No comma → the whole address is the title.
+class PlaceName {
   final String title;
-  final List<Widget> children;
-  const _SettingsSection({required this.title, required this.children});
+  final String? line;
+  const PlaceName(this.title, this.line);
+
+  factory PlaceName.from(String address) {
+    final a = address.trim();
+    if (a.isEmpty) return const PlaceName('Your place', null);
+    final comma = a.indexOf(',');
+    if (comma <= 0) return PlaceName(a, null);
+    final rest = a.substring(comma + 1).trim();
+    return PlaceName(a.substring(0, comma).trim(), rest.isEmpty ? null : rest);
+  }
+}
+
+// ─── Rent tile ──────────────────────────────────────────────────────────────
+
+class _RentTile extends StatefulWidget {
+  final AppState state;
+  final PlaceName place;
+  final VoidCallback onEditAddress;
+  const _RentTile({required this.state, required this.place, required this.onEditAddress});
+
+  @override
+  State<_RentTile> createState() => _RentTileState();
+}
+
+class _RentTileState extends State<_RentTile> {
+  late final TextEditingController _ctrl = TextEditingController(text: _format(widget.state.totalRent));
+  final _focus = FocusNode();
+
+  static String _format(double v) {
+    final whole = money(v.truncate()).substring(1);
+    final cents = ((v - v.truncate()) * 100).round();
+    return cents == 0 ? whole : '$whole.${cents.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  void didUpdateWidget(_RentTile old) {
+    super.didUpdateWidget(old);
+    final parsed = double.tryParse(_ctrl.text.replaceAll(',', ''));
+    if (!_focus.hasFocus && parsed != widget.state.totalRent) _ctrl.text = _format(widget.state.totalRent);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Padding(
-        padding: const EdgeInsets.only(left: 4, bottom: 8),
-        child: Text(title.toUpperCase(),
-          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textTertiary, letterSpacing: 0.8)),
-      ),
-      Container(
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 12, offset: const Offset(0, 2))],
+    final address = widget.place.line ?? (widget.state.address.trim().isEmpty ? null : '');
+    return DeltaCard(
+      tile: true,
+      radius: 28,
+      margin: const EdgeInsets.fromLTRB(24, 18, 24, 0),
+      padding: const EdgeInsets.all(24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Total monthly rent',
+            style: TextStyle(fontFamily: AppFonts.family, fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.mut)),
+        const SizedBox(height: 4),
+        GestureDetector(
+          onTap: () => _focus.requestFocus(),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 6, right: 1),
+              child: Text('\$', style: DeltaText.num(28, weight: FontWeight.w700, color: AppColors.faint)),
+            ),
+            Expanded(
+              child: TextField(
+                controller: _ctrl,
+                focusNode: _focus,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [_RentInputFormatter()],
+                style: DeltaText.num(52),
+                cursorColor: AppColors.green,
+                decoration: const InputDecoration(
+                  isCollapsed: true,
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.zero,
+                ),
+                onChanged: (v) {
+                  final parsed = double.tryParse(v.replaceAll(',', ''));
+                  if (parsed != null) widget.state.setTotalRent(parsed);
+                },
+                onSubmitted: (_) => _ctrl.text = _format(widget.state.totalRent),
+              ),
+            ),
+          ]),
         ),
-        child: Column(children: children.asMap().entries.map((e) {
-          final isLast = e.key == children.length - 1;
-          return Column(children: [
-            e.value,
-            if (!isLast) const Divider(height: 1, indent: 56, endIndent: 16),
-          ]);
-        }).toList()),
-      ),
-    ]);
+        const SizedBox(height: 12),
+        GestureDetector(
+          onTap: widget.onEditAddress,
+          behavior: HitTestBehavior.opaque,
+          child: Row(children: [
+            Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(color: AppColors.greenL, borderRadius: BorderRadius.circular(7)),
+              alignment: Alignment.center,
+              child: const Icon(Icons.radio_button_checked_rounded, size: 12, color: AppColors.green),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                address == null ? 'Add the address' : (address.isEmpty ? 'Edit the address' : address),
+                style: const TextStyle(fontFamily: AppFonts.family, fontSize: 13, fontWeight: FontWeight.w500, color: AppColors.mut),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ]),
+        ),
+      ]),
+    );
   }
 }
 
-class _SettingsTile extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
+/// Digits with live thousands separators and up to two decimals.
+class _RentInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    var raw = newValue.text.replaceAll(RegExp(r'[^0-9.]'), '');
+    final dot = raw.indexOf('.');
+    if (dot != -1) {
+      final dec = raw.substring(dot + 1).replaceAll('.', '');
+      raw = '${raw.substring(0, dot)}.${dec.length > 2 ? dec.substring(0, 2) : dec}';
+    }
+    if (raw.length > 12) return oldValue;
+    final parts = raw.split('.');
+    final intPart = parts[0].isEmpty ? '' : money(int.parse(parts[0])).substring(1);
+    final text = parts.length > 1 ? '$intPart.${parts[1]}' : intPart;
+    return TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
+}
+
+// ─── Room row ───────────────────────────────────────────────────────────────
+
+class _RoomRow extends StatelessWidget {
+  final Room room;
+  final int index;
+  final PersonDelta? person;
   final VoidCallback onTap;
-  final bool destructive;
-  const _SettingsTile({
-    required this.icon, required this.iconColor, required this.title,
-    required this.subtitle, required this.onTap, this.destructive = false,
-  });
+
+  const _RoomRow({required this.room, required this.index, required this.person, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
+    final name = room.tenant.trim().isEmpty ? room.name : room.tenant;
+    final p = person;
+    return DeltaCard(
+      margin: const EdgeInsets.fromLTRB(24, 0, 24, 9),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
       onTap: onTap,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Container(
-        width: 36, height: 36,
-        decoration: BoxDecoration(
-          color: destructive ? AppColors.error.withOpacity(0.1) : iconColor.withOpacity(0.12),
-          borderRadius: BorderRadius.circular(10),
+      child: Row(children: [
+        DeltaAvatar(name: name, index: index),
+        const SizedBox(width: 13),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(name, style: DeltaText.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 2),
+            Text('${room.name} · ${room.sqft.round()} sqft', style: DeltaText.meta, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ]),
         ),
-        child: Icon(icon, size: 18, color: destructive ? AppColors.error : iconColor),
-      ),
-      title: Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600,
-        color: destructive ? AppColors.error : AppColors.textPrimary)),
-      subtitle: Text(subtitle, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-      trailing: const Icon(Icons.chevron_right_rounded, size: 20, color: AppColors.textTertiary),
+        if (p != null)
+          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            AnimatedMoney(value: p.result.amount, style: DeltaText.num(19, weight: FontWeight.w700)),
+            const SizedBox(height: 2),
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 280),
+              style: TextStyle(
+                fontFamily: AppFonts.family,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: deltaColor(p.direction),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+              child: Text('${signedMoney(p.delta)} vs even'),
+            ),
+          ]),
+      ]),
     );
   }
 }
 
-// ─── Scoring Explainer Sheet ─────────────────────────────────────────────────
+class _AddRoomButton extends StatelessWidget {
+  final VoidCallback onTap;
+  const _AddRoomButton({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 2, 24, 0),
+      child: Semantics(
+        button: true,
+        label: 'Add a room',
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: const CustomPaint(
+            painter: _DashedRRectPainter(color: AppColors.line, radius: 22, strokeWidth: 1.5),
+            child: SizedBox(
+              height: 58,
+              child: Center(
+                child: Text('+  Add a room',
+                    style: TextStyle(fontFamily: AppFonts.family, fontSize: 14.5, fontWeight: FontWeight.w600, color: AppColors.mut)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedRRectPainter extends CustomPainter {
+  final Color color;
+  final double radius;
+  final double strokeWidth;
+  const _DashedRRectPainter({required this.color, required this.radius, required this.strokeWidth});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..style = PaintingStyle.stroke;
+    final inset = strokeWidth / 2;
+    final path = Path()
+      ..addRRect(RRect.fromRectAndRadius(
+          Rect.fromLTWH(inset, inset, size.width - strokeWidth, size.height - strokeWidth), Radius.circular(radius)));
+    for (final metric in path.computeMetrics()) {
+      double d = 0;
+      while (d < metric.length) {
+        canvas.drawPath(metric.extractPath(d, (d + 6).clamp(0.0, metric.length)), paint);
+        d += 10;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedRRectPainter old) => old.color != color;
+}
+
+class _Grabber extends StatelessWidget {
+  const _Grabber();
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Container(width: 40, height: 4, decoration: BoxDecoration(color: AppColors.line, borderRadius: BorderRadius.circular(2))),
+      );
+}
+
+// ─── Scoring explainer ──────────────────────────────────────────────────────
+
+void showScoringExplainer(BuildContext context) {
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    builder: (_) => const _ScoringExplainerSheet(),
+  );
+}
 
 class _ScoringExplainerSheet extends StatelessWidget {
   const _ScoringExplainerSheet();
@@ -913,69 +560,50 @@ class _ScoringExplainerSheet extends StatelessWidget {
     ('Walk-in closet', '+15 pts'),
     ('A/C unit', '+10 pts'),
     ('Floor bonus', '+2 pts/floor (max +12)'),
-    ('Natural light (1–10)', '×3 pts each'),
-    ('Quietness (1–10)', '×2 pts each'),
-    ('Storage space (1–10)', '×1.5 pts each'),
+    ('Daylight (0–10)', '×3 pts each'),
+    ('Quiet (0–10)', '×2 pts each'),
+    ('Storage (0–10)', '×1.5 pts each'),
   ];
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 40),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Container(width: 40, height: 4, decoration: BoxDecoration(color: AppColors.borderMed, borderRadius: BorderRadius.circular(2))),
-        const SizedBox(height: 20),
-        Row(children: [
-          Container(width: 36, height: 36, decoration: BoxDecoration(color: AppColors.primaryLight, borderRadius: BorderRadius.circular(10)),
-            child: const Icon(Icons.calculate_rounded, size: 18, color: AppColors.primary)),
-          const SizedBox(width: 12),
-          Text('How scoring works', style: Theme.of(context).textTheme.titleLarge),
-        ]),
-        const SizedBox(height: 8),
-        Text('Each room earns points based on size and features. Your share of rent = your room\'s points ÷ total points.',
-          style: Theme.of(context).textTheme.bodyMedium),
-        const SizedBox(height: 16),
-        Container(
-          decoration: BoxDecoration(
-            color: AppColors.surfaceVariant,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 8, offset: const Offset(0, 1))],
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 14, 24, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const _Grabber(),
+          const SizedBox(height: 18),
+          Text('How it\'s scored', style: DeltaText.title.copyWith(fontSize: 22, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 6),
+          const Text(
+            'Each room earns points for size, features and feel. Your share of the rent is your room\'s points ÷ everyone\'s points. Then we show it against an even split, so you can see who\'s covering what.',
+            style: DeltaText.meta,
           ),
-          child: Column(children: _rows.asMap().entries.map((e) {
-            final isLast = e.key == _rows.length - 1;
-            return Column(children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-                child: Row(children: [
-                  Expanded(child: Text(e.value.$1, style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontSize: 14))),
-                  Text(e.value.$2, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: AppColors.primary)),
-                ]),
-              ),
-              if (!isLast) const Divider(height: 1, indent: 16, endIndent: 16),
-            ]);
-          }).toList()),
-        ),
-        const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: AppColors.primaryLight, borderRadius: BorderRadius.circular(12)),
-          child: Text('Example: 180 sqft + private bath = 180 + 40 = 220 pts. If total is 400 pts, this room pays 55% of rent.',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.primaryDark, fontSize: 13)),
-        ),
-        const SizedBox(height: 20),
-        ElevatedButton(
-          onPressed: () => Navigator.pop(context),
-          style: ElevatedButton.styleFrom(minimumSize: const Size(double.infinity, 50)),
-          child: const Text('Got it'),
-        ),
-      ]),
+          const SizedBox(height: 16),
+          Container(
+            decoration: BoxDecoration(color: AppColors.bg, borderRadius: BorderRadius.circular(22)),
+            child: Column(children: [
+              for (var i = 0; i < _rows.length; i++) ...[
+                if (i > 0) const Divider(indent: 16, endIndent: 16),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                  child: Row(children: [
+                    Expanded(child: Text(_rows[i].$1, style: DeltaText.name.copyWith(fontSize: 14, fontWeight: FontWeight.w600))),
+                    Text(_rows[i].$2, style: DeltaText.link.copyWith(fontSize: 13)),
+                  ]),
+                ),
+              ],
+            ]),
+          ),
+          const SizedBox(height: 16),
+          DeltaCta(label: 'Got it', height: 52, onTap: () => Navigator.pop(context)),
+        ]),
+      ),
     );
   }
 }
+
+// ─── Address field (recent-address autocomplete) ────────────────────────────
 
 class _AddressField extends StatefulWidget {
   final String initialValue;
@@ -987,22 +615,15 @@ class _AddressField extends StatefulWidget {
 }
 
 class _AddressFieldState extends State<_AddressField> {
-  late final TextEditingController _ctrl;
+  late final TextEditingController _ctrl = TextEditingController(text: widget.initialValue);
   final FocusNode _focus = FocusNode();
 
   @override
-  void initState() { super.initState(); _ctrl = TextEditingController(text: widget.initialValue); }
-
-  @override
-  void didUpdateWidget(_AddressField old) {
-    super.didUpdateWidget(old);
-    if (widget.initialValue != old.initialValue && widget.initialValue != _ctrl.text) {
-      _ctrl.text = widget.initialValue;
-    }
+  void dispose() {
+    _ctrl.dispose();
+    _focus.dispose();
+    super.dispose();
   }
-
-  @override
-  void dispose() { _ctrl.dispose(); _focus.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) {
@@ -1014,27 +635,28 @@ class _AddressFieldState extends State<_AddressField> {
         final q = value.text.toLowerCase();
         return widget.suggestions.where((s) => s.toLowerCase().contains(q));
       },
-      onSelected: (s) { _ctrl.text = s; widget.onChanged(s); },
-      fieldViewBuilder: (_, ctrl, focusNode, __) => TextFormField(
+      onSelected: (s) {
+        _ctrl.text = s;
+        widget.onChanged(s);
+      },
+      fieldViewBuilder: (_, ctrl, focusNode, __) => TextField(
         controller: ctrl,
         focusNode: focusNode,
+        autofocus: true,
         keyboardType: TextInputType.streetAddress,
         textCapitalization: TextCapitalization.words,
         autocorrect: false,
-        decoration: const InputDecoration(
-          labelText: 'Property address (optional)',
-          hintText: 'e.g. 123 Main St, Apt 4B',
-          prefixIcon: Icon(Icons.location_on_outlined, size: 20),
-        ),
+        decoration: const InputDecoration(hintText: 'Apartment 4B, 412 Harrow St'),
         onChanged: widget.onChanged,
       ),
       optionsViewBuilder: (_, onSelected, options) => Align(
         alignment: Alignment.topLeft,
         child: Material(
           elevation: 4,
-          borderRadius: BorderRadius.circular(12),
+          color: AppColors.card,
+          borderRadius: BorderRadius.circular(16),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460, maxHeight: 200),
+            constraints: const BoxConstraints(maxWidth: 440, maxHeight: 200),
             child: ListView.builder(
               padding: const EdgeInsets.symmetric(vertical: 4),
               shrinkWrap: true,
@@ -1043,8 +665,8 @@ class _AddressFieldState extends State<_AddressField> {
                 final s = options.elementAt(i);
                 return ListTile(
                   dense: true,
-                  leading: const Icon(Icons.history_rounded, size: 16, color: AppColors.textTertiary),
-                  title: Text(s, style: const TextStyle(fontSize: 14)),
+                  leading: const Icon(Icons.history_rounded, size: 16, color: AppColors.faint),
+                  title: Text(s, style: DeltaText.name.copyWith(fontSize: 14, fontWeight: FontWeight.w600)),
                   onTap: () => onSelected(s),
                 );
               },
@@ -1056,25 +678,20 @@ class _AddressFieldState extends State<_AddressField> {
   }
 }
 
-// ─── Swipe-to-delete wrapper ──────────────────────────────────────────────────
+// ─── Swipe-to-delete wrapper ────────────────────────────────────────────────
 
 class _SwipeDeleteWrapper extends StatefulWidget {
   final Widget child;
   final VoidCallback onDelete;
   final bool enabled;
-  const _SwipeDeleteWrapper({
-    required this.child,
-    required this.onDelete,
-    this.enabled = true,
-  });
+  const _SwipeDeleteWrapper({required this.child, required this.onDelete, this.enabled = true});
 
   @override
   State<_SwipeDeleteWrapper> createState() => _SwipeDeleteWrapperState();
 }
 
-class _SwipeDeleteWrapperState extends State<_SwipeDeleteWrapper>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _anim;
+class _SwipeDeleteWrapperState extends State<_SwipeDeleteWrapper> with SingleTickerProviderStateMixin {
+  late final AnimationController _anim;
   double _offsetX = 0;
 
   @override
@@ -1092,36 +709,19 @@ class _SwipeDeleteWrapperState extends State<_SwipeDeleteWrapper>
     super.dispose();
   }
 
-  void _onDragStart(DragStartDetails _) => _anim.stop();
-
-  void _onDragUpdate(DragUpdateDetails d) {
-    if (!widget.enabled) return;
-    setState(() => _offsetX = (_offsetX + d.delta.dx).clamp(-400.0, 12.0));
-  }
-
-  void _onDragEnd(DragEndDetails d) async {
-    if (!widget.enabled) return;
+  void _onDragEnd(DragEndDetails d) {
     final width = MediaQuery.of(context).size.width;
     final pastThreshold = -_offsetX > width * 0.35;
     final fastFling = d.velocity.pixelsPerSecond.dx < -700;
-
     if (pastThreshold || fastFling) {
       HapticFeedback.mediumImpact();
-      _anim.animateTo(
-        -(width + 60),
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeIn,
-      ).then((_) => widget.onDelete());
+      _anim.value = _offsetX;
+      _anim
+          .animateTo(-(width + 60), duration: const Duration(milliseconds: 240), curve: Curves.easeIn)
+          .then((_) => widget.onDelete());
     } else {
-      // Clamp velocity to prevent overshoot/double-bounce on snap-back
-      final clampedVelocity = d.velocity.pixelsPerSecond.dx.clamp(-500.0, 500.0);
-      final sim = SpringSimulation(
-        const SpringDescription(mass: 1, stiffness: 600, damping: 38),
-        _offsetX,
-        0.0,
-        clampedVelocity,
-      );
-      _anim.animateWith(sim);
+      final v = d.velocity.pixelsPerSecond.dx.clamp(-500.0, 500.0);
+      _anim.animateWith(SpringSimulation(const SpringDescription(mass: 1, stiffness: 600, damping: 38), _offsetX, 0.0, v));
     }
   }
 
@@ -1129,124 +729,31 @@ class _SwipeDeleteWrapperState extends State<_SwipeDeleteWrapper>
   Widget build(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
     final progress = (-_offsetX / width).clamp(0.0, 1.0);
-    final rotation = -progress * 0.055;
-    final scale = 1.0 - progress * 0.028;
-
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onHorizontalDragStart: widget.enabled ? _onDragStart : null,
-      onHorizontalDragUpdate: widget.enabled ? _onDragUpdate : null,
+      onHorizontalDragStart: widget.enabled ? (_) => _anim.stop() : null,
+      onHorizontalDragUpdate: widget.enabled ? (d) => setState(() => _offsetX = (_offsetX + d.delta.dx).clamp(-400.0, 12.0)) : null,
       onHorizontalDragEnd: widget.enabled ? _onDragEnd : null,
-      child: Stack(clipBehavior: Clip.none, children: [
+      child: Stack(children: [
         Positioned.fill(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 9),
             child: Container(
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [
-                    Colors.transparent,
-                    AppColors.error.withValues(alpha: (progress * 0.55).clamp(0.0, 0.55)),
-                    AppColors.error.withValues(alpha: (progress * 1.0).clamp(0.0, 1.0)),
-                  ],
-                  stops: [
-                    (0.45 - progress * 0.2).clamp(0.0, 1.0),
-                    (0.72 - progress * 0.1).clamp(0.0, 1.0),
-                    1.0,
-                  ],
-                ),
+                color: AppColors.coral.withValues(alpha: (progress * 2).clamp(0.0, 1.0)),
+                borderRadius: BorderRadius.circular(22),
               ),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 22),
-                  child: Opacity(
-                    opacity: (progress * 2.2).clamp(0.0, 1.0),
-                    child: Transform.scale(
-                      scale: (progress * 1.6).clamp(0.0, 1.0),
-                      child: const Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.delete_rounded, color: Colors.white, size: 24),
-                          SizedBox(height: 3),
-                          Text('Remove',
-                              style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.2)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+              alignment: Alignment.centerRight,
+              padding: const EdgeInsets.only(right: 22),
+              child: Opacity(
+                opacity: (progress * 2.2).clamp(0.0, 1.0),
+                child: const Text('Remove', style: TextStyle(fontFamily: AppFonts.family, color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
               ),
             ),
           ),
         ),
-        Transform(
-          alignment: Alignment.center,
-          transform: Matrix4.identity()
-            ..translate(_offsetX, 0.0)
-            ..rotateZ(rotation)
-            ..scale(scale),
-          child: widget.child,
-        ),
+        Transform.translate(offset: Offset(_offsetX, 0), child: widget.child),
       ]),
-    );
-  }
-}
-
-class _RoomTile extends StatelessWidget {
-  final Room room;
-  final Color color;
-  final int index;
-  final VoidCallback onEdit;
-  const _RoomTile({super.key, required this.room, required this.color, required this.index, required this.onEdit});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 12, offset: const Offset(0, 2))],
-      ),
-      child: Material(
-        color: Colors.transparent, borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          onTap: onEdit, borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(children: [
-              Container(
-                width: 44, height: 44,
-                decoration: BoxDecoration(color: color.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
-                alignment: Alignment.center,
-                child: Text(room.tenant.isNotEmpty ? room.tenant[0].toUpperCase() : '?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: color)),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(room.tenant, style: Theme.of(context).textTheme.titleMedium),
-                Row(children: [
-                  Text(room.name, style: Theme.of(context).textTheme.bodyMedium),
-                  const Text(' · '),
-                  Text('${room.sqft.toInt()} sqft', style: Theme.of(context).textTheme.bodyMedium),
-                  if (room.hasPrivateBath) ...[const Text(' · '), const Icon(Icons.bathtub_rounded, size: 12, color: AppColors.textTertiary)],
-                ]),
-              ])),
-            ]),
-          ),
-        ),
-      ),
-    ).animate().fadeIn(duration: 300.ms).scale(
-      begin: const Offset(0.94, 0.94),
-      end: const Offset(1.0, 1.0),
-      duration: 380.ms,
-      curve: Curves.elasticOut,
     );
   }
 }
