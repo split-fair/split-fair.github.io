@@ -59,6 +59,7 @@ workflows:
             --app-store \
             --release-type AFTER_APPROVAL \
             --keywords "$ASO_KEYWORDS" \
+            --description "@file:store-metadata/app_store_description_1.2.0.txt" \
             --whats-new "$WHATS_NEW" \
             --max-build-processing-wait 60
     artifacts:
