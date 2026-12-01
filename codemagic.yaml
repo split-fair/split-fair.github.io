@@ -202,9 +202,14 @@ workflows:
             --certificate-key "$CERTIFICATE_PRIVATE_KEY" \
             --create
       - name: Get Flutter packages and run project migrations
+        # 2026-11-29: same Swift Package Manager / CocoaPods conflict as ios-app-store (line ~37)
+        # google_mobile_ads is CocoaPods-only - without this, pod install fails silently (swallowed
+        # by the old `|| true`) and the later raw xcodebuild archive fails on a missing Pods module.
         script: |
+          set -e
+          flutter config --no-enable-swift-package-manager
           flutter packages pub get
-          flutter build ios --release --no-codesign || true
+          flutter build ios --release --no-codesign
       - name: Apply code signing after migrations
         script: |
           keychain add-certificates
