@@ -66,7 +66,7 @@
         "name": "Is Split Fair free?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. The full calculator, visual breakdown, and sharing are free with no limits and no account. Optional one-time $1.99 unlocks add PDF export and saved configurations."
+          "text": "Yes. The full calculator, visual breakdown, and sharing are free with no limits and no account. An optional one-time $1.99 purchase unlocks PDF export and saved configurations, and a separate one-time $2.99 purchase removes all ads (and includes PDF export and saved configs too)."
         }
       }
     ]
@@ -430,10 +430,10 @@
     }
     .price-cards {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: 1fr 1fr 1fr;
       gap: 16px;
     }
-    @media (max-width: 500px) {
+    @media (max-width: 700px) {
       .price-cards { grid-template-columns: 1fr; }
     }
     .price-card {
@@ -887,7 +887,7 @@
   <!-- PRICING -->
   <section class="pricing">
     <h2>Simple pricing</h2>
-    <p class="subtitle">The calculator is completely free. Power features are a one-time unlock.</p>
+    <p class="subtitle">The calculator is completely free. Power features are a one-time unlock — no subscription, ever.</p>
     <div class="price-cards">
       <div class="price-card featured">
         <div class="label">Free forever</div>
@@ -901,13 +901,23 @@
         </ul>
       </div>
       <div class="price-card">
-        <div class="label">Optional upgrades</div>
+        <div class="label">PDF export</div>
         <div class="price">$1.99</div>
-        <div class="desc">One-time, each</div>
+        <div class="desc">One-time</div>
         <ul>
           <li>PDF export for lease docs</li>
-          <li>Save up to 10 configurations</li>
-          <li>No ads, no subscription</li>
+          <li>Save multiple configurations</li>
+          <li>Or watch a short ad to export free</li>
+          <li>Yours forever</li>
+        </ul>
+      </div>
+      <div class="price-card">
+        <div class="label">Remove all ads</div>
+        <div class="price">$2.99</div>
+        <div class="desc">One-time</div>
+        <ul>
+          <li>No banners, no video ads</li>
+          <li>Includes PDF export + saved configs</li>
           <li>Yours forever</li>
         </ul>
       </div>
@@ -992,7 +1002,7 @@
     </div>
     <div class="faq-item">
       <h3>Is it really free?</h3>
-      <p>Yes. The core calculator, visual breakdown, sharing, and communal space splitting are all free with no limits. Optional one-time purchases ($1.99 each) unlock PDF export and the ability to save multiple configurations — but you never need them to get a fair split.</p>
+      <p>Yes. The core calculator, visual breakdown, sharing, and communal space splitting are all free with no limits. An optional one-time $1.99 purchase unlocks PDF export and saved configurations (or watch a short ad to export free), and a separate one-time $2.99 purchase removes all ads entirely — but you never need either to get a fair split.</p>
     </div>
     <div class="faq-item">
       <h3>What if my roommates disagree with the result?</h3>
