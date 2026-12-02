@@ -59,7 +59,7 @@ workflows:
             --app-store \
             --release-type AFTER_APPROVAL \
             --keywords "$ASO_KEYWORDS" \
-            --description "@file:store-metadata/app_store_description_1.2.0.txt" \
+            --description "$(cat store-metadata/app_store_description_1.2.0.txt)" \
             --whats-new "$WHATS_NEW" \
             --max-build-processing-wait 60
     artifacts:
@@ -72,6 +72,45 @@ workflows:
         notify:
           success: true
           failure: true
+
+  # One-off, manual (2026-12-01): 1.2.0 went to review with the literal "@file:..." string as its
+  # description (publish --description doesn't read @file:). This cancels that review submission,
+  # sets the real description on the existing 1.2.0 version, and resubmits the same build. No new build.
+  ios-resubmit-1-2-0:
+    name: Split Fair — fix 1.2.0 description and resubmit
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: Codemagic
+    environment:
+      vars:
+        APP_STORE_APPLE_ID: "6761033612"
+        VERSION: "1.2.0"
+        BUILD_NUMBER: "71863"
+    scripts:
+      - name: Cancel review, set description, resubmit build 71863
+        script: |
+          set -e
+          BUILD_ID=$(app-store-connect apps builds "$APP_STORE_APPLE_ID" --json | python3 -c "import json,sys; print(next(b['id'] for b in json.load(sys.stdin) if str(b['attributes']['version'])=='$BUILD_NUMBER'))")
+          echo "Build $BUILD_NUMBER -> $BUILD_ID"
+          app-store-connect builds submit-to-app-store "$BUILD_ID" \
+            --cancel-previous-submissions \
+            --version-string "$VERSION" \
+            --release-type AFTER_APPROVAL \
+            --locale en-US \
+            --description "$(cat store-metadata/app_store_description_1.2.0.txt)"
+      - name: Verify the live description
+        script: |
+          set -e
+          VID=$(app-store-connect apps app-store-versions "$APP_STORE_APPLE_ID" --json | python3 -c "import json,sys; print(next(v['id'] for v in json.load(sys.stdin) if v['attributes']['versionString']=='$VERSION'))")
+          app-store-connect app-store-versions localizations "$VID" --json | python3 -c "
+          import json, sys
+          want = open('store-metadata/app_store_description_1.2.0.txt', encoding='utf-8').read().strip()
+          for l in json.load(sys.stdin):
+              a = l['attributes']
+              d = (a.get('description') or '').strip()
+              print(a['locale'], 'description matches file:', d == want, '| starts:', d[:60])
+              if a['locale'] == 'en-US' and d != want: sys.exit(1)"
 
   # Manual / API-triggered, TestFlight ONLY: build, upload, wait for Apple processing.
   # Never submits for App Store review, never touches metadata, no external beta groups
